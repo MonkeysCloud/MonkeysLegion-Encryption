@@ -72,7 +72,8 @@ final class Encrypter implements EncrypterInterface
         $decrypted = $this->doDecrypt($payload);
 
         if ($unserialize) {
-            $result = @unserialize($decrypted);
+            // Encryption only serializes strings; never instantiate classes here.
+            $result = @unserialize($decrypted, ['allowed_classes' => false]);
 
             if ($result === false && $decrypted !== serialize(false)) {
                 return $decrypted;

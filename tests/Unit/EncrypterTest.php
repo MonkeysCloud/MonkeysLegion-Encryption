@@ -46,6 +46,44 @@ final class EncrypterTest extends TestCase
         self::assertSame($plain, $decrypted);
     }
 
+    #[Test]
+    public function decrypt_only_unwraps_serialized_strings(): void
+    {
+        $enc = new Encrypter(Key::generate());
+        $plain = "binary\0\xff";
+        $encrypted = $enc->encrypt($plain);
+
+        self::assertSame($plain, $enc->decrypt($encrypted));
+        self::assertSame(serialize($plain), $enc->decryptString($encrypted));
+
+        foreach (['plain text', serialize(false)] as $raw) {
+            self::assertSame($raw, $enc->decrypt($enc->encryptString($raw)));
+        }
+    }
+
+    #[Test]
+    public function decrypt_does_not_autoload_serialized_classes(): void
+    {
+        $enc = new Encrypter(Key::generate());
+        // An inert, empty fixture with no class definition or deserialization hooks.
+        $class = __NAMESPACE__ . '\\MissingEncrypterFixture';
+        $raw = sprintf('O:%d:"%s":0:{}', strlen($class), $class);
+        $autoloaded = false;
+        $loader = static function (string $name) use ($class, &$autoloaded): void {
+            if ($name === $class) {
+                $autoloaded = true;
+            }
+        };
+
+        spl_autoload_register($loader);
+        try {
+            self::assertSame($raw, $enc->decrypt($enc->encryptString($raw)));
+            self::assertFalse($autoloaded);
+        } finally {
+            spl_autoload_unregister($loader);
+        }
+    }
+
     /**
      * @return iterable<string, array{Cipher}>
      */
