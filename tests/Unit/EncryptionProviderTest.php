@@ -94,6 +94,49 @@ final class EncryptionProviderTest extends TestCase
     }
 
     #[Test]
+    public function register_maps_bcrypt_rounds_from_config(): void
+    {
+        $key = Key::generate();
+        $hasher = EncryptionProvider::register([
+            'key'  => $key->base64(),
+            'hash' => [
+                'algorithm'     => 'bcrypt',
+                'bcrypt_rounds' => 14,
+            ],
+        ])['hasher'];
+
+        $hash = $hasher->hash('test');
+        self::assertSame(14, password_get_info($hash)['options']['cost']);
+
+        $defaultCostHash = password_hash('test', PASSWORD_BCRYPT, ['cost' => 12]);
+        self::assertTrue($hasher->needsRehash($defaultCostHash));
+    }
+
+    #[Test]
+    public function register_maps_argon_costs_from_config(): void
+    {
+        $key = Key::generate();
+        $hasher = EncryptionProvider::register([
+            'key'  => $key->base64(),
+            'hash' => [
+                'algorithm'    => 'argon2id',
+                'argon_memory' => 8192,
+                'argon_threads' => 1,
+                'argon_time'   => 1,
+            ],
+        ])['hasher'];
+
+        $hash = $hasher->hash('test');
+        $options = password_get_info($hash)['options'];
+        self::assertSame(8192, $options['memory_cost']);
+        self::assertSame(1, $options['time_cost']);
+        self::assertSame(1, $options['threads']);
+
+        $defaultCostHash = password_hash('test', PASSWORD_ARGON2ID);
+        self::assertTrue($hasher->needsRehash($defaultCostHash));
+    }
+
+    #[Test]
     public function register_hmac_with_custom_key(): void
     {
         $key = Key::generate();

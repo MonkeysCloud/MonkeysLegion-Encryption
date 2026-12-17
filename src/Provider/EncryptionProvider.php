@@ -67,6 +67,19 @@ final class EncryptionProvider
         $hashConfig = is_array($config['hash'] ?? null) ? $config['hash'] : [];
         $hashAlgoValue = is_string($hashConfig['algorithm'] ?? null) ? $hashConfig['algorithm'] : 'argon2id';
         $hashAlgo = HashAlgorithm::from($hashAlgoValue);
+
+        // Translate bundled config keys while preserving direct Hasher option names.
+        foreach ([
+            'bcrypt_rounds' => 'rounds',
+            'argon_memory'  => 'memory',
+            'argon_threads' => 'threads',
+            'argon_time'    => 'time',
+        ] as $configKey => $optionKey) {
+            if (!isset($hashConfig[$optionKey]) && isset($hashConfig[$configKey])) {
+                $hashConfig[$optionKey] = $hashConfig[$configKey];
+            }
+        }
+
         $hasher = new Hasher($hashAlgo, $hashConfig);
 
         /** @var array<string, mixed> $hmacConfig */
