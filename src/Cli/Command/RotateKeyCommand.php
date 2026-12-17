@@ -13,7 +13,6 @@ namespace MonkeysLegion\Encryption\Cli\Command;
 
 use MonkeysLegion\Cli\Console\Attributes\Command as CommandAttr;
 use MonkeysLegion\Cli\Console\Command;
-use MonkeysLegion\Cli\Command\MakerHelpers;
 use MonkeysLegion\Encryption\Enum\Cipher;
 use MonkeysLegion\Encryption\Key\KeyGenerator;
 
@@ -40,7 +39,11 @@ final class RotateKeyCommand extends Command
             return 0;
         }
         $cipherValue = $this->option('cipher', 'aes-256-gcm');
-        $cipher = Cipher::from($cipherValue);
+        $cipher = is_string($cipherValue) ? Cipher::tryFrom($cipherValue) : null;
+        if ($cipher === null) {
+            $this->line('Invalid --cipher value. See --help for supported ciphers.');
+            return 1;
+        }
 
         $newKey = KeyGenerator::generateBase64($cipher);
 
