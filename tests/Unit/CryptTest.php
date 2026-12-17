@@ -12,6 +12,16 @@ use PHPUnit\Framework\TestCase;
 
 use RuntimeException;
 
+final class CryptWakeupProbe
+{
+    public static bool $hookCalled = false;
+
+    public function __wakeup(): void
+    {
+        self::$hookCalled = true;
+    }
+}
+
 final class CryptTest extends TestCase
 {
     protected function tearDown(): void
@@ -53,6 +63,25 @@ final class CryptTest extends TestCase
         $decrypted = Crypt::decrypt($encrypted, false);
 
         self::assertSame('raw', $decrypted);
+    }
+
+    #[Test]
+    public function decrypt_does_not_instantiate_serialized_objects(): void
+    {
+        Crypt::setInstance(new Encrypter(Key::generate()));
+
+        CryptWakeupProbe::$hookCalled = false;
+        $serialized = serialize(new CryptWakeupProbe());
+        $encrypted = Crypt::encryptString($serialized);
+
+        self::assertSame($serialized, Crypt::decryptString($encrypted));
+        self::assertFalse(CryptWakeupProbe::$hookCalled);
+        self::assertSame($serialized, Crypt::decrypt($encrypted, false));
+        self::assertFalse(CryptWakeupProbe::$hookCalled);
+
+        $decrypted = Crypt::decrypt($encrypted);
+        self::assertSame($serialized, $decrypted);
+        self::assertFalse(CryptWakeupProbe::$hookCalled);
     }
 
     #[Test]
