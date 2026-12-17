@@ -26,6 +26,7 @@
         }
     },
     "require-dev": {
+        "monkeyscloud/monkeyslegion-cli": "^2.1",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^11.0"
     },

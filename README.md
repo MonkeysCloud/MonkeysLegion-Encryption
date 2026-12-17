@@ -106,6 +106,34 @@ $keyChain->keyCount;            // 2
 
 ---
 
+## Purpose-Separated Keys (`KeyRing`)
+
+Use `KeyRing` when multiple features need independent keys from the same root. Give each feature and operation a distinct, stable label (for example, `billing.invoice.v1` for encryption and `billing.webhook.v1` for signing). Labels are case-sensitive, start with an ASCII letter or digit, and may contain letters, digits, `.`, `_`, `:`, `/`, and `-`, up to 128 characters. Choose labels in trusted application code, not from request input.
+
+```php
+use MonkeysLegion\Encryption\Encrypter;
+use MonkeysLegion\Encryption\Key\KeyRing;
+
+// Load independent 32-byte random roots from a secret store (e.g. Key::generate()->base64()).
+$ring = KeyRing::fromBase64($activeRoot, [$previousRoot]);
+
+// New ciphertext uses the active root's derived key; reads try active, then previous.
+$invoices = new Encrypter($ring->forCipher('billing.invoice.v1'));
+$payload = $invoices->encryptString('invoice data');
+$invoice = $invoices->decryptString($payload);
+
+// Sign with the active key. For verification, try it first, then previous keys.
+$signingKey = $ring->derive('billing.webhook.v1');
+$previousSigningKeys = $ring->derivePrevious('billing.webhook.v1');
+```
+
+- Use randomly generated roots, not passwords. Treat roots and derived keys as secrets. If you pass `Key` objects to the constructor, the ring retains them by reference; destroying them prevents subsequent derivation, but does not revoke previously derived keys or chains.
+- HKDF-SHA256 uses a fixed, versioned namespace and the purpose plus either the raw output length or the cipher as its context. Keep the label, output length, and cipher stable for data that must remain readable. With a non-default cipher, pass the same cipher to both `forCipher()` and `Encrypter`.
+- To rotate, promote a fresh root to active and keep prior roots newest first. Keep the fallback list short; readers may try each key. Re-encrypt data or let old signatures expire before removing a root. Rebuild derived chains when changing the ring.
+- This is opt-in: it does not change `EncryptionProvider`, `KeyChain`, or the ciphertext format. Data encrypted directly with a raw key will not decrypt with the derived key; read it using the legacy configuration and migrate it explicitly.
+
+---
+
 ## Envelope Encryption (Per-Record Keys)
 
 ```php

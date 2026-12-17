@@ -13,6 +13,7 @@ namespace MonkeysLegion\Encryption\Key;
 
 use MonkeysLegion\Encryption\Enum\Cipher;
 use MonkeysLegion\Encryption\Exception\KeyException;
+use SensitiveParameter;
 
 /**
  * Immutable encryption key value object with memory-safe destroy.
@@ -42,7 +43,7 @@ final class Key
      * @param Cipher $cipher     The cipher this key is for.
      */
     private function __construct(
-        private string $keyMaterial,
+        #[SensitiveParameter] private string $keyMaterial,
         public readonly Cipher $cipher,
     ) {}
 
@@ -61,7 +62,7 @@ final class Key
     /**
      * Create from raw key bytes.
      */
-    public static function fromRaw(string $material, Cipher $cipher = Cipher::Aes256Gcm): self
+    public static function fromRaw(#[SensitiveParameter] string $material, Cipher $cipher = Cipher::Aes256Gcm): self
     {
         if ($material === '') {
             throw KeyException::emptyKey();
@@ -79,7 +80,7 @@ final class Key
     /**
      * Create from base64-encoded key string.
      */
-    public static function fromBase64(string $encoded, Cipher $cipher = Cipher::Aes256Gcm): self
+    public static function fromBase64(#[SensitiveParameter] string $encoded, Cipher $cipher = Cipher::Aes256Gcm): self
     {
         // Strip "base64:" prefix if present
         if (str_starts_with($encoded, 'base64:')) {

@@ -38,7 +38,11 @@ final class GenerateKeyCommand extends Command
             return 0;
         }
         $cipherValue = $this->option('cipher', 'aes-256-gcm');
-        $cipher = Cipher::from($cipherValue);
+        $cipher = is_string($cipherValue) ? Cipher::tryFrom($cipherValue) : null;
+        if ($cipher === null) {
+            $this->line('Invalid --cipher value. See --help for supported ciphers.');
+            return 1;
+        }
         $format = $this->option('format', 'base64');
 
         $key = match ($format) {
