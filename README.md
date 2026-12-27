@@ -2,7 +2,7 @@
 
 Enterprise-grade **standalone cryptography** for the MonkeysLegion v2 framework.
 
-AES-256-GCM • XChaCha20-Poly1305 • HMAC signing • key rotation • envelope encryption • deterministic encryption • HKDF key derivation • password hashing • PHP 8.4 property hooks • PHPStan Level 9
+AES-256-GCM • XChaCha20-Poly1305 • HMAC signing • key rotation • envelope encryption • keyed blind indexes • deterministic encryption • HKDF key derivation • password hashing • PHP 8.4 property hooks • PHPStan Level 9
 
 ---
 
@@ -154,22 +154,24 @@ $newResult = $envelope->rewrap($result, $newMasterKey);
 
 ---
 
-## Deterministic Encryption (Searchable Fields)
+## Deterministic Encryption (Existing API)
+
+For new encrypted fields, use randomized authenticated encryption. If exact-match lookup is needed, add a separate [keyed blind index](#exact-match-lookup-with-a-keyed-blind-index) only after reviewing the leakage. `DeterministicEncrypter` is a separate API, not the encrypted cast default or a blind index.
 
 ```php
 use MonkeysLegion\Encryption\DeterministicEncrypter;
 
 $det = new DeterministicEncrypter($key);
 
-// Same input → same output (for indexed DB columns)
+// Same input → same output under the same key and cipher
 $a = $det->encrypt('user@example.com');
 $b = $det->encrypt('user@example.com');
-assert($a === $b); // true — searchable!
+assert($a === $b); // true — ciphertext exposes equality
 
 $email = $det->decrypt($a); // "user@example.com"
 ```
 
-> ⚠️ **WARNING:** Less secure than random-IV encryption. Use only for searchable indexed fields.
+> Deterministic ciphertext exposes equality and frequency. A blind index also leaks equality and frequency, but keeps that leakage in a separate, opt-in column while the ciphertext stays randomized.
 
 ---
 
@@ -288,34 +290,58 @@ $hmac->length;  // int (hook)
 
 ---
 
-## `#[Encrypted]` Attribute (Entity-Level Encryption)
+## Encrypted Casts (`#[Encrypted]`)
 
 ```php
 use MonkeysLegion\Encryption\Attribute\Encrypted;
-use MonkeysLegion\Encryption\Enum\Cipher;
 
-class Patient
+class User
 {
     #[Encrypted]
-    public string $ssn;                              // Auto-encrypt/decrypt
-
-    #[Encrypted(cipher: Cipher::XChaCha20Poly1305)]
-    public string $medicalRecord;                    // Custom cipher per field
-
-    #[Encrypted(deterministic: true)]
-    public string $email;                            // Searchable encrypted field
-
-    #[Encrypted(keyId: 'tenant-key')]
-    public string $apiSecret;                        // Multi-tenant key isolation
+    public string $email;
 }
-
-// Property hooks
-$attr = new Encrypted(deterministic: true);
-$attr->isSearchable;    // true  (hook)
-$attr->hasCustomCipher; // false (hook)
 ```
 
-> 💡 **Competitive:** This is MonkeysLegion's answer to Laravel's `encrypted` cast — but attribute-first, per-field cipher selection, and searchable (deterministic) mode built-in.
+`#[Encrypted]` is metadata. The standalone package does not hook into persistence, create columns, rewrite queries, or transform property assignments. Use it only with a mapper that explicitly honors it, or implement the cast in your repository: `Encrypter::encryptString()` before storage and `decryptString()` on hydration. This example uses strings; serialize and validate other types explicitly, and handle `NULL` separately if your field is nullable. Size the column for the encoded ciphertext (e.g. use `TEXT`), not the plaintext. Treat missing keys and decryption errors as failures, not as a reason to store or return plaintext. Once hydrated, the value is plaintext: exclude it from logs and serialization unless disclosure is intended.
+
+The attribute's `cipher`, `deterministic`, and `keyId` options are hints for an integration, not implemented persistence behavior. In particular, `isSearchable` reports the `deterministic` flag and does not create a query or index; `keyId` alone does not select keys or isolate tenants. Prefer the default randomized authenticated ciphertext: encrypting the lookup input again will not match stored ciphertext.
+
+### Exact-match lookup with a keyed blind index
+
+Keep the randomized ciphertext and store a separate token in an indexed `CHAR(64)` ASCII column (or equivalent), such as `email_lookup`. Both writes and queries must compute the token from the same canonical bytes. The helper does **not** trim, case-fold, or normalize Unicode; this example uses byte-for-byte equality. If your application needs different equality rules, define and version them explicitly and apply them on writes, lookups, and candidate verification. The empty string is a value, not `NULL`; for `NULL`, omit the token or store SQL `NULL` by explicit policy.
+
+```php
+use MonkeysLegion\Encryption\BlindIndex;
+use MonkeysLegion\Encryption\Encrypter;
+use MonkeysLegion\Encryption\Key\Key;
+
+// Load two independent 32-byte secrets from a secret store. Generate each once
+// with Key::generate()->base64(), then reuse it across processes and restarts.
+$encrypter = new Encrypter(Key::fromBase64($storedEncryptionKey));
+$index = new BlindIndex(Key::fromBase64($storedLookupKey), 'users.email.lookup.v1');
+
+// Write both columns atomically on insert and whenever the email changes.
+$write = $pdo->prepare('UPDATE users SET email_ciphertext = ?, email_lookup = ? WHERE id = ?');
+$write->execute([$encrypter->encryptString($email), $index->token($email), $userId]);
+
+// Within the caller's authorized row scope, query the token, not the ciphertext.
+$read = $pdo->prepare('SELECT id, email_ciphertext FROM users WHERE email_lookup = ?');
+$read->execute([$index->token($lookupEmail)]);
+foreach ($read->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+    $plaintext = $encrypter->decryptString($row['email_ciphertext']);
+    if ($plaintext === $lookupEmail) {
+        // Use the matching row; apply the same canonicalization here if configured.
+    }
+}
+```
+
+The SQL example assumes a single authorization scope; in a multi-tenant application add tenant/authorization predicates and consider per-tenant lookup keys or domains to prevent cross-tenant correlation. Treat token matches as candidates, not as authorization or proof that the token belongs to the row. Verify by decrypting and comparing the canonical plaintext.
+
+`BlindIndex` requires an explicit `Key` and a stable purpose label (same syntax as `KeyRing`). Use a different purpose for each field or lookup domain. If you provision one root instead of independent secrets, derive separate keys: use `$ring->forCipher('users.email.encryption.v1')` for the `Encrypter` and `Key::fromRaw($ring->derive('users.email.lookup.v1'))` for `BlindIndex`. Do not pass the encryption key, the root itself, an application fallback key, or a password to the helper. A shared root makes both operations vulnerable if that root is compromised.
+
+**Leakage.** Tokens are full HMAC-SHA256 digests, encoded as 64 lowercase hex characters. They support equality only, not ranges, prefixes, substring matching, or sorting by plaintext. Equal values share a token within the same key and purpose, so a database snapshot reveals duplicates and frequencies; live queries may reveal access patterns. Predictable values can be inferred from frequency or known values, and guessing is cheap if the lookup key leaks or an attacker can use the app as a lookup oracle. Avoid indexes for low-cardinality or especially sensitive fields unless this leakage is acceptable. Do not substitute an unkeyed hash or treat a token as ciphertext or a password hash.
+
+**Rotation.** A ciphertext key change can keep existing tokens if the lookup key and purpose stay unchanged. Use `KeyChain` or `KeyRing::forCipher()` to read old ciphertext until it is re-encrypted. A lookup key, purpose, or canonicalization change creates different tokens; there is no automatic fallback. For a rolling migration, add a versioned index column, deploy readers that can query either version and writers that maintain both, then backfill the new index from decrypted values. Coordinate backfill with live writes, check coverage and matches, and switch to the new column before dropping the old column and retiring its key. With a `KeyRing`, `derivePrevious()` can supply the old lookup key during migration, but does not rewrite rows or queries. Keep the overlap short: side-by-side tokens link the two generations, and rotation cannot undo leakage from old snapshots. If old-key exposure makes overlap unacceptable, plan a cutover that temporarily disables lookup while rebuilding the index.
 
 ---
 

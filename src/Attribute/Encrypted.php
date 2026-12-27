@@ -16,11 +16,8 @@ use MonkeysLegion\Encryption\Enum\Cipher;
 use Attribute;
 
 /**
- * Mark an entity property for automatic encryption/decryption.
- *
- * Competitive with Laravel's `encrypted` cast — but attribute-first,
- * cipher-configurable per field, and uses PHP 8.4 property hooks for the
- * entity integration layer.
+ * Metadata for a persistence integration that encrypts and decrypts a property.
+ * This attribute alone does not transform values or make them queryable.
  *
  * @example
  *   #[Encrypted]
@@ -28,17 +25,14 @@ use Attribute;
  *
  *   #[Encrypted(cipher: Cipher::XChaCha20Poly1305)]
  *   public string $medicalRecord;
- *
- *   #[Encrypted(deterministic: true)]
- *   public string $email;  // Searchable encrypted field
  */
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final class Encrypted
 {
     /**
-     * @param Cipher|null $cipher        Override the default cipher for this field.
-     * @param bool        $deterministic Use deterministic encryption (searchable).
-     * @param string      $keyId         Named key from the key chain (future multi-key).
+     * @param Cipher|null $cipher        Request a cipher override from the integration.
+     * @param bool        $deterministic Request deterministic encryption from the integration (not a blind index).
+     * @param string      $keyId         Key selection hint; the standalone attribute does not resolve it.
      */
     public function __construct(
         public readonly ?Cipher $cipher = null,
@@ -47,7 +41,7 @@ final class Encrypted
     ) {}
 
     /**
-     * Whether this field uses deterministic (searchable) encryption.
+     * Whether deterministic encryption was requested; not a guarantee of query support.
      */
     public bool $isSearchable {
         get => $this->deterministic;
